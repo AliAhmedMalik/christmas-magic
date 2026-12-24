@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FRAG_END, noise, seeded, smooth } from './util';
+import { FRAG_END, glowTexture, noise, seeded, smooth } from './util';
 
 export function groundHeight(x, z) {
   const r = Math.hypot(x, z);
@@ -32,8 +32,8 @@ class Bucket {
 }
 
 const box = new THREE.BoxGeometry(1, 1, 1);
-const ball = new THREE.IcosahedronGeometry(1, 0);
-const flake = new THREE.SphereGeometry(1, 9, 6);
+let ball = new THREE.IcosahedronGeometry(1, 0);
+let flake = new THREE.SphereGeometry(1, 9, 6);
 const cone = new THREE.ConeGeometry(1, 1, 4);
 const pole = new THREE.CylinderGeometry(1, 1, 1, 8);
 const wreath = new THREE.TorusGeometry(1, 0.34, 6, 18);
@@ -73,12 +73,17 @@ const HOUSES = [
 ];
 
 export async function createVillage(quality, breathe) {
+  if (quality.lite) {
+    ball = new THREE.OctahedronGeometry(1);
+    flake = new THREE.SphereGeometry(1, 6, 4);
+  }
   const group = new THREE.Group();
   const matte = new Bucket();
   const snow = new Bucket();
   const glow = new Bucket();
   const pools = [[0, 0, 11, 1.25]]; // x, z, radius, strength: light spilling onto snow
   const smoke = [];
+  const lamps = []; // x, y, z, size: painted glows for phones, which skip bloom
   const rnd = seeded(24);
 
   for (const [hi, [x, z, w, d, h, wall, church]] of HOUSES.entries()) {
@@ -122,6 +127,8 @@ export async function createVillage(quality, breathe) {
 
     const win = (wx, wy, wz, ry, ww = 1.05, wh = 1.3) => {
       const m = local(wx, wy, wz, 1, 1, 1, 0, ry, 0);
+      const at = new THREE.Vector3(0, 0, 0.3).applyMatrix4(base.clone().multiply(m));
+      lamps.push(at.x, at.y, at.z, 3.4);
       const p = (g, b, mm, c) => put(b, g, m.clone().multiply(mm), c);
       p(box, matte, local(0, 0, 0.02, ww + 0.26, wh + 0.26, 0.1), '#e2d5bb');
       p(box, glow, local(0, 0, 0.06, ww, wh, 0.08), WARM.clone().multiplyScalar(0.7 + rnd() * 0.5));
@@ -171,6 +178,7 @@ export async function createVillage(quality, breathe) {
       matte.add(cone, local(x, y + 2.92, z, 0.36, 0.26, 0.36, 0, Math.PI / 4, 0), '#171b22');
       snow.add(flake, local(x, y + 3.0, z, 0.25, 0.13, 0.25), '#eef4ff');
       pools.push([x, z, 2.7, 0.85]);
+      lamps.push(x, y + 2.55, z, 4.6);
     }
 
   const matteMesh = matte.mesh(new THREE.MeshLambertMaterial({ vertexColors: true }));
@@ -178,14 +186,31 @@ export async function createVillage(quality, breathe) {
   matteMesh.castShadow = snowMesh.castShadow = matteMesh.receiveShadow = true;
   const glowMesh = glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true }));
   await breathe();
-  group.add(matteMesh, snowMesh, glowMesh, createGround(pools));
+  group.add(matteMesh, snowMesh, glowMesh, createGround(pools, quality));
   await breathe();
-  group.add(createForest(quality.pines));
-  return { group, smoke };
+  const forest = createForest(quality.pines);
+  group.add(forest);
+  if (quality.lite) group.add(createLampGlow(lamps));
+  return { group, smoke, forest };
 }
 
-function createGround(pools) {
-  const N = 150;
+/** One cheap draw that puts a soft halo on every lantern and window. */
+function createLampGlow(lamps) {
+  const g = new THREE.BufferGeometry();
+  const data = new THREE.InterleavedBuffer(new Float32Array(lamps), 4);
+  g.setAttribute('position', new THREE.InterleavedBufferAttribute(data, 3, 0));
+  g.setAttribute('aSize', new THREE.InterleavedBufferAttribute(data, 1, 3));
+  const m = new THREE.PointsMaterial({ map: glowTexture(), color: '#ff9430', size: 1, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSize;').replace('gl_PointSize = size;', 'gl_PointSize = size * aSize;');
+  };
+  const p = new THREE.Points(g, m);
+  p.frustumCulled = false;
+  return p;
+}
+
+function createGround(pools, quality) {
+  const N = quality.lite ? 84 : 150;
   const g = new THREE.PlaneGeometry(2, 2, N, N).rotateX(-Math.PI / 2);
   const p = g.attributes.position;
   const glow = new Float32Array(p.count);
@@ -215,12 +240,13 @@ function createGround(pools) {
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
          totalEmissiveRadiance += vec3(1.,.55,.2) * vGlow * .42;
+         ${quality.lite ? '' : `
          float dist = length(vW - cameraPosition);
          vec2 cell = floor(vW.xz*16.);
          float gl = hs(cell);
          float facing = fract(gl*57. + dot(normalize(vW-cameraPosition), vec3(9.,7.,8.)));
          vec2 q = fract(vW.xz*16.)-.5;
-         totalEmissiveRadiance += vec3(.85,.93,1.) * step(.975,gl) * smoothstep(.9,1.,facing) * smoothstep(.3,.0,length(q)) * smoothstep(38.,8.,dist) * 1.6;`,
+         totalEmissiveRadiance += vec3(.85,.93,1.) * step(.975,gl) * smoothstep(.9,1.,facing) * smoothstep(.3,.0,length(q)) * smoothstep(38.,8.,dist) * 1.6;`}`,
       );
   };
   const m = new THREE.Mesh(g, mat);

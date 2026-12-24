@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { FRAG_END, halo } from './util';
+import { FRAG_END, glowTexture, halo, shiny } from './util';
 
 /** Foil wrapping paper: small gold stars or snow crystals on a deep ground. */
 function paper(ground, ink, kind) {
@@ -48,9 +48,9 @@ function paper(ground, ink, kind) {
   return t;
 }
 
-function bow(mat) {
+function bow(mat, lite) {
   const g = new THREE.Group();
-  const loop = new THREE.TorusGeometry(0.3, 0.085, 10, 28);
+  const loop = new THREE.TorusGeometry(0.3, 0.085, lite ? 6 : 10, lite ? 16 : 28);
   for (let i = 0; i < 6; i++) {
     const m = new THREE.Mesh(loop, mat);
     const a = (i / 6) * Math.PI * 2;
@@ -71,14 +71,14 @@ const SPECS = [
   { x: 3.3, z: 7.4, w: 1.9, h: 1.7, ry: -0.36, paper: ['#17357e', '#d7e4ff', 'diamond'], ribbon: '#f2ead8' },
 ];
 
-export function createGifts(shared) {
+export function createGifts(shared, lite) {
   const group = new THREE.Group();
   const gifts = SPECS.map((s, i) => {
     const g = new THREE.Group();
     g.position.set(s.x, 0.02, s.z);
     g.rotation.y = s.ry;
-    const foil = new THREE.MeshStandardMaterial({ map: paper(...s.paper), roughness: 0.32, metalness: 0.35 });
-    const satin = new THREE.MeshStandardMaterial({ color: s.ribbon, roughness: 0.28, metalness: 0.3 });
+    const foil = lite ? new THREE.MeshLambertMaterial({ map: paper(...s.paper) }) : new THREE.MeshStandardMaterial({ map: paper(...s.paper), roughness: 0.32, metalness: 0.35 });
+    const satin = shiny(lite, { color: s.ribbon, roughness: 0.28, metalness: 0.3 });
 
     const body = new THREE.Mesh(new RoundedBoxGeometry(s.w, s.h, s.w, 3, 0.06).translate(0, s.h / 2, 0), foil);
     const band = 0.3;
@@ -92,7 +92,7 @@ export function createGifts(shared) {
       new THREE.Mesh(new THREE.BoxGeometry(lw + 0.05, 0.46, band), satin),
       new THREE.Mesh(new THREE.BoxGeometry(band, 0.46, lw + 0.05), satin),
     );
-    const b = bow(satin);
+    const b = bow(satin, lite);
     b.position.y = 0.2;
     b.scale.setScalar(s.w / 1.75);
     lid.add(b);
@@ -121,6 +121,15 @@ export function createGifts(shared) {
     beam.renderOrder = 4;
     const h = halo('#ffce73', s.w * 3.4, 0);
     h.position.y = s.h * 0.75;
+    if (lite) {
+      // phones skip real shadows, so ground each present with a soft dark patch
+      const shade = new THREE.Mesh(
+        new THREE.PlaneGeometry(s.w * 2.3, s.w * 2.3).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: glowTexture(), color: '#0a1030', transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
+      );
+      shade.position.y = 0.1;
+      g.add(shade);
+    }
     g.add(body, r1, r2, lid, inside, beam, h);
     g.traverse((m) => {
       if (m.isMesh && m !== beam && m !== inside) m.castShadow = true;

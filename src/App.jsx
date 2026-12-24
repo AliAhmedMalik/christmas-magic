@@ -53,6 +53,28 @@ export default function App({ engine }) {
   const [foundStar, setFoundStar] = useState(false);
   const [quiet, setQuiet] = useState(false); // hides the interface while the sky performs
   const [run, setRun] = useState(0);
+  const photos = useRef([]);
+
+  // The opening screen lives in index.html; fade it once the show can start.
+  useEffect(() => {
+    if (phase === 'loading') return;
+    const boot = document.getElementById('boot');
+    if (!boot) return;
+    boot.classList.add('gone');
+    setTimeout(() => boot.remove(), 500);
+    // Fetch and decode the photo now, long before anyone reaches the presents.
+    photos.current = GIFTS.filter((g) => g.photo).map((g) => {
+      const img = new Image();
+      img.src = g.photo.src;
+      img.decode?.().catch(() => {});
+      return img;
+    });
+  }, [phase]);
+
+  useEffect(() => {
+    if (world.current) world.current.resting = Boolean(dialog);
+  }, [dialog]);
+
   const play = useCallback((...a) => sound.current.play(...a), []);
 
   const intro = useCallback(async () => {
@@ -117,7 +139,6 @@ export default function App({ engine }) {
     play('click');
     setMessage(null);
     setChapter(id);
-    if (id === 'gifts') for (const g of GIFTS) if (g.photo) new Image().src = g.photo.src;
     world.current.go(id);
   };
 
@@ -207,12 +228,6 @@ export default function App({ engine }) {
         )}
 
         <AnimatePresence mode="wait">
-          {phase === 'loading' && (
-            <motion.p key="loading" className="loading" {...fade} transition={{ delay: 0.4 }}>
-              Lighting the stars
-            </motion.p>
-          )}
-
           {phase === 'invite' && <Invite key={`invite-${run}`} onUnlock={unlock} />}
 
           {phase === 'reveal' && (
@@ -508,11 +523,11 @@ function Surprise({ data, onClose }) {
       }}
       onClick={(e) => e.target === ref.current && onClose()}
       initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
+      animate={{ opacity: 1, transition: { duration: 0.12 } }}
       exit={{ opacity: 0, transition: { duration: 0.3 } }}
     >
-      <motion.div className={`card ${photo ? 'with-photo' : 'glass'} ${data.kind}`} initial={{ y: 240, scale: 0.25, rotate: photo ? -14 : 0 }} animate={{ y: 0, scale: 1, rotate: photo ? -1.5 : 0 }} transition={{ type: 'spring', stiffness: 95, damping: 13 }}>
-        {photo && <img src={photo.src} alt={photo.alt} width={photo.width} height={photo.height} />}
+      <motion.div className={`card ${photo ? 'with-photo' : 'glass'} ${data.kind}`} initial={{ y: 120, scale: 0.6, rotate: photo ? -9 : 0 }} animate={{ y: 0, scale: 1, rotate: photo ? -1.5 : 0 }} transition={{ type: 'spring', stiffness: 260, damping: 20 }}>
+        {photo && <img decoding="sync" src={photo.src} alt={photo.alt} width={photo.width} height={photo.height} />}
         <div className="card-text">
           {data.title && <h2 className="title">{data.title}</h2>}
           <p>{data.text}</p>

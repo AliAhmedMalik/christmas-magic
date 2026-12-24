@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FRAG_END, glowTexture, halo, seeded } from './util';
+import { FRAG_END, glowTexture, halo, seeded, shiny } from './util';
 
 export const TREE_H = 14.4;
 const BASE = 1.5;
@@ -8,12 +8,12 @@ const radius = (t) => 5.3 * (1 - t) ** 0.86 * (0.93 + 0.09 * Math.cos(t * 44));
 const yAt = (t) => BASE + t * (TREE_H - BASE);
 
 /** One fir branch along +x: twigs bristling with needles, frosted on top. */
-function branchGeometry(rnd) {
+function branchGeometry(rnd, lite) {
   const pos = [];
   const nor = [];
   const col = [];
-  const dark = new THREE.Color('#04301d');
-  const mid = new THREE.Color('#0f6e42');
+  const dark = new THREE.Color(lite ? '#0a5a36' : '#04301d');
+  const mid = new THREE.Color(lite ? '#1fa866' : '#0f6e42');
   const frost = new THREE.Color('#cfe4f0');
   const c = new THREE.Color();
   const a = new THREE.Vector3();
@@ -32,7 +32,7 @@ function branchGeometry(rnd) {
       dir.normalize();
       const l = 0.13 * (1.15 - f * 0.45);
       tip.copy(a).addScaledVector(dir, l);
-      side.crossVectors(dir, new THREE.Vector3(0.2, 1, 0.1)).normalize().multiplyScalar(0.0155);
+      side.crossVectors(dir, new THREE.Vector3(0.2, 1, 0.1)).normalize().multiplyScalar(lite ? 0.027 : 0.0155);
       pos.push(a.x - side.x, a.y - side.y, a.z - side.z, a.x + side.x, a.y + side.y, a.z + side.z, tip.x, tip.y, tip.z);
       const up = dir.y > 0.05 && rnd() < 0.16;
       for (let k = 0; k < 3; k++) {
@@ -45,11 +45,11 @@ function branchGeometry(rnd) {
   };
   const O = new THREE.Vector3();
   const X = new THREE.Vector3(1, 0, 0);
-  twig(O, X, 1, 26);
+  twig(O, X, 1, lite ? 16 : 26);
   for (let i = 0; i < 6; i++)
     for (const s of [-1, 1]) {
       const f = 0.12 + i * 0.145;
-      twig(new THREE.Vector3(f, 0, 0), new THREE.Vector3(0.72, -0.05, s * 0.7).normalize(), 0.42 * (1.05 - f * 0.75), 11);
+      twig(new THREE.Vector3(f, 0, 0), new THREE.Vector3(0.72, -0.05, s * 0.7).normalize(), 0.42 * (1.05 - f * 0.75), lite ? 6 : 11);
     }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -102,17 +102,17 @@ export function createTree(quality, shared) {
   const rnd = seeded(12);
   const group = new THREE.Group();
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.62, 3.4, 10).translate(0, 1.2, 0), new THREE.MeshStandardMaterial({ color: '#2b1b12', roughness: 1 }));
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.62, 3.4, 10).translate(0, 1.2, 0), new THREE.MeshLambertMaterial({ color: '#2b1b12' }));
   const core = new THREE.Mesh(
     new THREE.ConeGeometry(2.9, 10.4, 20).translate(0, BASE + 5.2, 0),
-    new THREE.MeshStandardMaterial({ color: '#04170f', roughness: 1 }),
+    new THREE.MeshLambertMaterial({ color: quality.lite ? '#0a3a25' : '#04170f' }),
   );
   core.castShadow = true;
   group.add(trunk, core);
 
   const n = quality.branches;
   const branches = new THREE.InstancedMesh(
-    branchGeometry(rnd),
+    branchGeometry(rnd, quality.lite),
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     n,
   );
@@ -168,8 +168,8 @@ export function createTree(quality, shared) {
           float tw = .55 + .45*sin(uTime*(.9+fract(aS)*1.8)+aS);
           // lights climb the tree from the ground when it is switched on
           float on = smoothstep(position.y-.8, position.y, uLit*17.);
-          vC = aC*(tw*1.5+.35)*on; gl_Position = projectionMatrix*mv;
-          gl_PointSize = (.34+tw*.14)*projectionMatrix[1][1]*uH*.5/-mv.z; }`,
+          vC = aC*(tw*1.5+.35)*on*${quality.lite ? '.62' : '1.'}; gl_Position = projectionMatrix*mv;
+          gl_PointSize = (${quality.lite ? '.46' : '.34'}+tw*.14)*projectionMatrix[1][1]*uH*.5/-mv.z; }`,
       fragmentShader: `varying vec3 vC; void main(){ float r=length(gl_PointCoord-.5)*2.;
         float a = smoothstep(.26,.12,r)*1.5 + pow(smoothstep(1.,0.,r),2.6)*.5;
         gl_FragColor=vec4(vC, a); ${FRAG_END} }`,
@@ -180,7 +180,7 @@ export function createTree(quality, shared) {
 
   /* gold bead garland, draped in the gaps between the light rows */
   const B = quality.beads;
-  const metal = (color, extra) => new THREE.MeshStandardMaterial({ color, metalness: 0.92, roughness: 0.14, envMapIntensity: 1.6, ...extra });
+  const metal = (color, extra) => shiny(quality.lite, { color, metalness: 0.92, roughness: 0.14, envMapIntensity: 1.6, ...extra });
   const beads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 6, 5), metal('#e9b445'), B);
   for (let i = 0; i < B; i++) {
     const t = 1 - Math.sqrt(1 - ((i + 0.5) / B) * 0.96);
@@ -196,8 +196,8 @@ export function createTree(quality, shared) {
   group.add(beads);
 
   /* small glass baubles */
-  const S = 110;
-  const small = new THREE.InstancedMesh(new THREE.SphereGeometry(0.17, 12, 9), metal('#ffffff'), S);
+  const S = quality.lite ? 70 : 110;
+  const small = new THREE.InstancedMesh(new THREE.SphereGeometry(0.17, quality.lite ? 8 : 12, quality.lite ? 6 : 9), metal('#ffffff'), S);
   const c = new THREE.Color();
   for (let i = 0; i < S; i++) {
     const t = 1 - Math.sqrt(1 - ((i + 0.5) / S) * 0.94);
@@ -213,7 +213,7 @@ export function createTree(quality, shared) {
   group.add(small);
 
   /* the twelve that hold a message */
-  const sphere = new THREE.SphereGeometry(0.42, 28, 20);
+  const sphere = new THREE.SphereGeometry(0.42, quality.lite ? 18 : 28, quality.lite ? 13 : 20);
   const cap = new THREE.CylinderGeometry(0.1, 0.12, 0.13, 14).translate(0, 0.46, 0);
   const capMat = metal('#f0c766');
   const ornaments = ORNAMENTS.map(([a, t], i) => {
@@ -233,9 +233,10 @@ export function createTree(quality, shared) {
   const star = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.ExtrudeGeometry(starShape(0.98, 0.42), { depth: 0.1, bevelEnabled: true, bevelThickness: 0.2, bevelSize: 0.1, bevelSegments: 2 }).translate(0, 0, -0.05),
-    new THREE.MeshStandardMaterial({ color: '#ffcf62', metalness: 0.7, roughness: 0.25, emissive: '#ffb02e', emissiveIntensity: 1.1 }),
+    shiny(quality.lite, { color: quality.lite ? '#ffe08a' : '#ffcf62', metalness: 0.7, roughness: 0.25, emissive: '#ffb02e', emissiveIntensity: 1.1 }),
   );
-  const starHalo = halo('#ffc862', 7, 0.6);
+  if (quality.lite) body.material.color.multiplyScalar(1.7);
+  const starHalo = halo(quality.lite ? '#ffa52e' : '#ffc862', 7, quality.lite ? 0.85 : 0.6);
   const rays = halo('#ffe2a0', 6.5, 0.75);
   rays.material.map = rayTexture();
   star.add(body, starHalo, rays);

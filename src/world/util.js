@@ -77,6 +77,39 @@ export function halo(color, scale, opacity = 1) {
   return s;
 }
 
+let sheen;
+/** A painted reflection: looks like polished metal and costs a phone nothing. */
+function sheenTexture() {
+  if (sheen) return sheen;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const blob = (x, y, r, color) => {
+    const f = g.createRadialGradient(x, y, 0, x, y, r);
+    f.addColorStop(0, color);
+    f.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = f;
+    g.fillRect(0, 0, 128, 128);
+  };
+  g.fillStyle = '#9a9aa6';
+  g.fillRect(0, 0, 128, 128);
+  blob(64, 122, 60, 'rgba(255,190,120,.75)');
+  blob(100, 40, 44, 'rgba(150,200,255,.6)');
+  blob(44, 42, 46, 'rgba(255,240,210,.95)');
+  blob(42, 36, 15, '#ffffff');
+  sheen = new THREE.CanvasTexture(c);
+  sheen.colorSpace = THREE.SRGBColorSpace;
+  return sheen;
+}
+
+/** Shiny material: real reflections on computers, a painted one on phones. */
+export function shiny(lite, options) {
+  if (!lite) return new THREE.MeshStandardMaterial(options);
+  const m = new THREE.MeshMatcapMaterial({ color: options.color, matcap: sheenTexture() });
+  m.color.multiplyScalar(1.5);
+  return m;
+}
+
 /** Every custom shader ends with this so it matches with or without bloom. */
 export const FRAG_END = `
   #include <tonemapping_fragment>

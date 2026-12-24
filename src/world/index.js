@@ -21,7 +21,7 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const STATIONS = {
   letter: { pos: V(-2, 5, 29), look: V(0, 7.6, 0), fit: 13, side: -0.21 },
   gifts: { pos: V(0, 4.8, 21), look: V(0, 2.5, 7.4), fit: 10.4 },
-  tree: { pos: V(0, 7.2, 25), look: V(0, 8.2, 0), fit: 12.6, side: -0.17 },
+  tree: { pos: V(0, 7.2, 25), look: V(0, 8.2, 0), fit: 12.6, side: -0.17, tall: { drop: 1.3, fit: 14 } },
   wish: { pos: V(2, 4, 35), look: V(0, 17.5, 0), fit: 12 },
   last: { pos: V(5, 5, 33), look: V(0, 10, 0), fit: 13 },
   sky: { pos: V(0, 3.5, 36), look: V(0, 27, -6), fit: 12 },
@@ -35,8 +35,8 @@ const CHAMPAGNE = new THREE.Color('#ffe9bd');
 function pickQuality() {
   const small = Math.min(window.innerWidth, window.innerHeight) < 700 || window.matchMedia('(pointer: coarse)').matches;
   return small
-    ? { small, dpr: 1.25, snow: 1300, sparks: 8000, dust: 4200, burst: 80, branches: 560, lights: 380, beads: 220, pines: 110, sky: 8, skySize: 384, shadow: 1024, samples: 0 }
-    : { small, dpr: 1.25, snow: 3200, sparks: 20000, dust: 8000, burst: 170, branches: 1000, lights: 560, beads: 380, pines: 200, sky: 11, skySize: 640, shadow: 1536, samples: 2 };
+    ? { small, lite: true, dpr: 1.3, snow: 750, sparks: 6000, dust: 3200, burst: 64, branches: 470, lights: 320, beads: 150, pines: 64, sky: 6, skySize: 256 }
+    : { small, lite: false, dpr: 1.25, snow: 3200, sparks: 20000, dust: 8000, burst: 170, branches: 1000, lights: 560, beads: 380, pines: 200, sky: 11, skySize: 640, shadow: 1536, samples: 2 };
 }
 
 export class World {
@@ -48,11 +48,11 @@ export class World {
     this.q = pickQuality();
     this.keepQuality = new URLSearchParams(window.location.search).get('quality') === 'high';
 
-    const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    const r = new THREE.WebGLRenderer({ canvas, antialias: this.q.lite, powerPreference: 'high-performance' });
     this.renderer = r;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
-    r.shadowMap.enabled = true;
+    r.toneMapping = this.q.lite ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping; // neutral keeps gold golden without bloom
+    r.toneMappingExposure = this.q.lite ? 1.15 : 1.05;
+    r.shadowMap.enabled = !this.q.lite;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.shadowMap.autoUpdate = false; // nothing that casts a visible shadow moves
     this.dpr = Math.min(window.devicePixelRatio || 1, this.q.dpr);
@@ -79,20 +79,32 @@ export class World {
     this.flashLight.position.set(0, 40, 14);
     this.buildStarlight();
 
-    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.q.samples }));
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.3, 0.5, 0.9);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    if (!this.q.lite) this.addBloom();
 
     this.resize = this.resize.bind(this);
     this.onMove = (e) => {
+      if (e.pointerType === 'touch') return;
       this.pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.pointer.y = (e.clientY / window.innerHeight) * 2 - 1;
     };
     window.addEventListener('resize', this.resize);
     window.addEventListener('pointermove', this.onMove, { passive: true });
     this.resize();
+  }
+
+  /** The film look: glow around every light. Computers only, phones draw directly. */
+  addBloom() {
+    const r = this.renderer;
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.q.samples }));
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.3, 0.5, 0.9);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+  }
+
+  draw() {
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   /** Stars, snow and sparks: all the opening needs, so it can start at once. */
@@ -120,6 +132,7 @@ export class World {
     const { scene, shared, q, land } = this;
     const breathe = () => new Promise((r) => setTimeout(r, 24));
 
+    if (!q.lite) {
     // A tiny lit room, baked into a reflection map for the glass and gold.
     const room = new THREE.Scene();
     room.background = new THREE.Color('#0a1730');
@@ -138,13 +151,14 @@ export class World {
     scene.environment = pm.fromScene(room, 0.015).texture;
     scene.environmentIntensity = 0.32;
     pm.dispose();
+    }
     await breathe();
 
     const moon = new THREE.DirectionalLight('#a9c6ff', 1.45);
     moon.position.copy(MOON).multiplyScalar(70);
     moon.position.z = 30; // cheat the moon forward so faces catch its light
-    moon.castShadow = true;
-    moon.shadow.mapSize.setScalar(q.shadow);
+    moon.castShadow = !q.lite;
+    moon.shadow.mapSize.setScalar(q.shadow || 1);
     Object.assign(moon.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 180 });
     moon.shadow.bias = -0.0012;
     moon.shadow.normalBias = 0.06;
@@ -153,18 +167,20 @@ export class World {
     warm.position.set(0, 4.5, 12.5);
     const crown = new THREE.PointLight('#ffd08a', 40, 20, 1.8);
     crown.position.set(0, 14, 4.5);
-    land.add(warm, crown, this.flashLight);
+    land.add(warm, this.flashLight);
+    if (!q.lite) land.add(crown);
 
-    this.sky = createSky(shared, q.sky, q.skySize);
-    this.sky.userData.paint(this.renderer);
+    this.sky = createSky(shared, q);
+    this.sky.userData.paint(this.renderer, this.time, true);
     await breathe();
-    const mountains = createMountains();
+    const mountains = createMountains(q.lite);
     await breathe();
     const village = await createVillage(q, breathe);
     await breathe();
+    this.forest = village.forest;
     this.tree = createTree(q, shared);
     await breathe();
-    this.gifts = createGifts(shared);
+    this.gifts = createGifts(shared, q.lite);
     land.add(this.sky, mountains, village.group, createSmoke(village.smoke, shared), this.tree.group, this.gifts.group);
 
     this.tree.ornaments.forEach((o, i) => this.hotspots.set(`ornament-${i}`, { obj: o, size: 1.05 }));
@@ -181,7 +197,7 @@ export class World {
   /** Compile and upload the village off screen, so its first frame is smooth. */
   async warmUp() {
     const { renderer: r, scene, land } = this;
-    const tiny = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: this.q.samples });
+    const tiny = this.composer ? new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: this.q.samples }) : null;
     const eye = new THREE.PerspectiveCamera(FOV, 1.6, 0.1, 900);
     const { pos, look } = this.resolve('finale');
     eye.position.copy(pos);
@@ -196,10 +212,13 @@ export class World {
     land.visible = true;
     r.shadowMap.needsUpdate = true;
     r.setRenderTarget(tiny);
+    if (!tiny) r.setViewport(0, 0, 8, 8);
     r.render(scene, eye);
     r.setRenderTarget(null);
+    if (!tiny) r.setViewport(0, 0, this.w, this.h);
     land.visible = false;
-    tiny.dispose();
+    if (tiny) tiny.dispose();
+    else this.draw(); // cover the corner just used, before it can be seen
   }
 
   start() {
@@ -214,9 +233,11 @@ export class World {
     this.h = h;
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(this.dpr);
-    this.composer.setSize(w, h);
-    this.bloom.setSize((w * this.dpr) / 2, (h * this.dpr) / 2);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.dpr);
+      this.composer.setSize(w, h);
+      this.bloom.setSize((w * this.dpr) / 2, (h * this.dpr) / 2);
+    }
     this.shared.uH.value = h * this.dpr;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -226,11 +247,14 @@ export class World {
   resolve(name) {
     const s = STATIONS[name];
     const wide = this.w / this.h > 1.05;
+    const tall = !wide && s.tall; // on phones, lift the scene clear of the buttons
+    const look = s.look.clone();
+    if (tall) look.y -= tall.drop;
     const dir = s.pos.clone().sub(s.look);
-    const need = s.fit / 2 / (Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * (this.w / this.h));
-    const pos = s.look.clone().addScaledVector(dir.clone().normalize(), Math.max(dir.length(), need));
+    const need = (tall ? tall.fit : s.fit) / 2 / (Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * (this.w / this.h));
+    const pos = look.clone().addScaledVector(dir.clone().normalize(), Math.max(dir.length(), need));
     pos.y = Math.max(pos.y, 2.6);
-    return { pos, look: s.look.clone(), side: wide ? s.side || 0 : 0 };
+    return { pos, look, side: wide ? s.side || 0 : 0 };
   }
 
   /* ---------------------------------------------------------- timekeeping */
@@ -245,11 +269,14 @@ export class World {
   }
 
   frame() {
+    // While a card covers the scene, draw half as often so the card stays smooth.
+    this.tick = (this.tick || 0) + 1;
+    if (this.resting && this.q.lite && this.tick % 2) return;
     const now = performance.now();
     const raw = (now - this.last) / 1000;
     this.last = now;
     this.watchSpeed(raw);
-    const dt = Math.min(raw, 0.1);
+    const dt = Math.min(raw, 0.25); // a slow phone drops frames, never slows time down
     this.time += dt;
     this.shared.uTime.value = this.time;
 
@@ -286,22 +313,26 @@ export class World {
     this.applyCamera(dt);
     if (this.land.visible) this.placeHotspots();
     this.sparks.flush();
-    this.tick = (this.tick || 0) + 1;
-    if (this.land.visible && this.tick % 5 === 0) this.sky.userData.paint(this.renderer);
-    this.composer.render();
+    if (this.land.visible) this.sky.userData.paint(this.renderer, this.time);
+    this.draw();
   }
 
   /** Trade sharpness, then bloom, for smoothness on slower devices. */
   watchSpeed(raw) {
-    if (this.keepQuality || raw > 0.5 || !this.land.visible) return;
-    this.avg = this.avg ? this.avg * 0.93 + raw * 0.07 : raw;
+    if (this.keepQuality || raw > 1 || this.resting || !this.land.visible) return;
+    this.avg = this.avg ? this.avg * 0.85 + raw * 0.15 : raw;
     this.sinceChange = (this.sinceChange || 0) + raw;
-    if (this.sinceChange < 1 || this.avg < 1 / 48) return;
+    if (this.sinceChange < 0.6 || this.avg < 1 / 45) return;
     this.sinceChange = 0;
     this.avg = 0;
-    if (this.dpr > 1) this.dpr = Math.max(0.85, this.dpr * 0.78);
-    else if (this.bloom.enabled) this.bloom.enabled = false;
-    else if (this.dpr > 0.6) this.dpr = 0.6;
+    if (this.dpr > 1) this.dpr = Math.max(0.9, this.dpr * 0.75);
+    else if (this.bloom?.enabled) this.bloom.enabled = false;
+    else if (this.dpr > 0.65) this.dpr = 0.65;
+    else if (!this.trimmed) {
+      this.trimmed = true;
+      this.snow.geometry.setDrawRange(0, this.q.snow / 2);
+      this.forest.count = Math.ceil(this.forest.count / 2);
+    }
     else return;
     this.resize();
   }
@@ -559,11 +590,12 @@ export class World {
     u.opened = true;
     u.want = 0;
     const p = this.gifts.mouth(i);
-    this.tween(1.25, (k) => (u.open = k), ease.out);
+    this.tween(0.9, (k) => (u.open = k), ease.out);
     this.burst(p, { n: this.q.small ? 260 : 560, speed: 4.6, up: 9, life: 2.4, size: 0.13, gravity: 4.2 });
     this.burst(p, { n: 120, color: FIRE[2], color2: FIRE[3], speed: 3, up: 6, life: 2.8, size: 0.12, gravity: 3 });
-    [-16, 0, 16].forEach((x, k) => this.wait(0.15 + k * 0.32).then(() => this.shell(V(x + rand(-3, 3), rand(17, 24), -14))));
-    return this.wait(1.15);
+    (this.q.lite ? [0] : [-16, 0, 16]).forEach((x, k) => this.wait(0.15 + k * 0.32).then(() => this.shell(V(x + rand(-3, 3), rand(17, 24), -14))));
+    // Real time, not scene time, so the card never waits for a slow phone.
+    return new Promise((r) => setTimeout(r, 110));
   }
 
   touchOrnament(i) {

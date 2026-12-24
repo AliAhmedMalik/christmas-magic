@@ -7,13 +7,15 @@ export const MOON = new THREE.Vector3(-0.86, 0.5, -1).normalize();
  * The northern lights are costly to compute and move slowly, so they are
  * painted into one small round texture of the whole sky, a few times a second.
  */
-function createAurora(shared, steps, size) {
+function createAurora(steps, size, slices) {
+  const uTime = { value: 0 };
+  let slice = 0;
   const target = new THREE.WebGLRenderTarget(size, size, { type: THREE.HalfFloatType, depthBuffer: false });
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
     new THREE.ShaderMaterial({
-      uniforms: shared,
+      uniforms: { uTime },
       depthTest: false,
       depthWrite: false,
       vertexShader: `varying vec2 vP; void main(){ vP = position.xy; gl_Position = vec4(position.xy, 0., 1.); }`,
@@ -52,17 +54,22 @@ function createAurora(shared, steps, size) {
   quad.frustumCulled = false;
   return {
     texture: target.texture,
-    paint(renderer) {
+    /** Paint one strip, or the whole sky at once. Strips keep every frame light. */
+    paint(renderer, time, whole) {
+      if (whole || slice === 0) uTime.value = time;
+      target.scissorTest = !whole;
+      target.scissor.set(0, (slice * size) / slices, size, size / slices);
       renderer.setRenderTarget(target);
       renderer.render(quad, camera);
+      slice = whole ? 0 : (slice + 1) % slices;
       renderer.setRenderTarget(null);
     },
   };
 }
 
-export function createSky(shared, steps, size) {
+export function createSky(shared, { sky: steps, skySize: size, lite }) {
   const group = new THREE.Group();
-  const aurora = createAurora(shared, steps, size);
+  const aurora = createAurora(steps, size, 8);
   group.userData.paint = aurora.paint;
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(420, 48, 32),
@@ -129,14 +136,14 @@ export function createSky(shared, steps, size) {
 }
 
 /** Two rings of moonlit peaks closing off the valley. */
-export function createMountains() {
+export function createMountains(lite) {
   const group = new THREE.Group();
   [
     [135, 42, 1.7, 3],
     [215, 88, 1.25, 41],
   ].forEach(([radius, height, freq, off]) => {
-    const A = 260;
-    const R = 16;
+    const A = lite ? 150 : 260;
+    const R = lite ? 10 : 16;
     const pos = [];
     const col = [];
     const idx = [];
